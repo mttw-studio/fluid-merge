@@ -5,6 +5,8 @@ import { Triangle, TRIANGLE_CFG } from '../entities/Triangle.js';
 import { NudgeSystem } from '../systems/NudgeSystem.js';
 import { MergeSystem } from '../systems/MergeSystem.js';
 import { FrameSystem } from '../systems/FrameSystem.js';
+import { VfxSystem } from '../systems/VfxSystem.js';
+import { generateBackgroundTexture } from '../utils/GrainyGradient.js';
 
 // ---------------------------------------------------------------------------
 // GameScene – orchestrates phases, spawns droplets, wires systems together
@@ -19,11 +21,25 @@ export class GameScene extends Phaser.Scene {
     this.droplets = [];
     this.phase = 'merge'; // 'merge' | 'break' | 'win'
 
+    // -- grainy gradient background --
+    const bgKey = generateBackgroundTexture(this, GAME.width, GAME.height, {
+      baseColor: 'rgba(130, 135, 140, 1)',
+      palette: [
+        { r: 165, g: 170, b: 178 },
+        { r: 150, g: 155, b: 165 },
+        { r: 175, g: 180, b: 188 },
+        { r: 158, g: 163, b: 172 },
+      ],
+    });
+    this.add.image(GAME.width / 2, GAME.height / 2, bgKey).setDepth(-10);
+
     // -- red triangle in the centre (static until unlocked) --
     this.triangle = new Triangle(this, GAME.width / 2, GAME.height / 2);
 
     // -- systems --
-    this.frameSystem = new FrameSystem(this);
+    this.vfx = new VfxSystem(this);
+
+    this.frameSystem = new FrameSystem(this, this.vfx);
 
     this.nudgeSystem = new NudgeSystem(this, () => this.droplets);
 
@@ -80,6 +96,12 @@ export class GameScene extends Phaser.Scene {
       positions.push({ x, y });
 
       const drop = new Droplet(this, x, y);
+
+      // Give each droplet a strong initial velocity — they bounce off walls
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 1.0 + Math.random() * 1.0;
+      this.matter.setVelocity(drop.body, Math.cos(angle) * speed, Math.sin(angle) * speed);
+
       this.droplets.push(drop);
     }
   }
@@ -125,17 +147,17 @@ export class GameScene extends Phaser.Scene {
 
     // Fade out triangle
     this.tweens.add({
-      targets: this.triangle.gfx,
+      targets: this.triangle.sprite,
       alpha: 0,
       duration: 600,
       ease: 'Sine.easeOut',
     });
 
-    // Fade out droplet
+    // Fade out droplet (both glow layer and gradient sprite)
     const drop = this.droplets[0];
     if (drop) {
       this.tweens.add({
-        targets: drop.gfx,
+        targets: [drop.gfx, drop.sprite],
         scaleX: 0,
         scaleY: 0,
         alpha: 0,
@@ -179,8 +201,13 @@ export class GameScene extends Phaser.Scene {
         const vx = d.body.velocity.x;
         const vy = d.body.velocity.y;
         const speed = Math.sqrt(vx * vx + vy * vy);
-        if (speed > DROPLET.driftSpeedThreshold) {
-          // Perpendicular direction (rotated 90°), randomly left or right
+
+        // Minimum speed enforcement — re-boost if too slow
+        if (speed < 0.8) {
+          const a = Math.random() * Math.PI * 2;
+          this.matter.setVelocity(d.body, Math.cos(a) * 1.2, Math.sin(a) * 1.2);
+        } else if (speed > DROPLET.driftSpeedThreshold) {
+          // Perpendicular drift while moving → curved paths
           const sign = Math.random() < 0.5 ? 1 : -1;
           const perpX = -vy / speed * sign;
           const perpY = vx / speed * sign;
@@ -243,6 +270,9 @@ export class GameScene extends Phaser.Scene {
         this.matter.applyForce(tb, { x: fx, y: fy });
       }
     }
+
+    // Update VFX (particles, shards, etc.)
+    this.vfx.update();
 
     // Sog + crack visuals always target the triangle in break phase
     if (this.phase === 'break') {

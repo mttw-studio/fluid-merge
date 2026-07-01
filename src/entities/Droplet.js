@@ -1,4 +1,5 @@
 import { DROPLET, FX } from '../config.js';
+import { generateGrainyTexture, PALETTES } from '../utils/GrainyGradient.js';
 
 // ---------------------------------------------------------------------------
 // Droplet – viscous fluid blob with gentle, slow surface deformation
@@ -9,6 +10,7 @@ import { DROPLET, FX } from '../config.js';
 // ---------------------------------------------------------------------------
 
 const SEGMENTS = 36;
+const TEX_SIZE = 128;
 
 function createModes() {
   return [
@@ -18,7 +20,7 @@ function createModes() {
       vel: 0,
       phase: Math.random() * Math.PI * 2,
       stiffness: 0.8,
-      damping: 0.965,  // very slow ring-down
+      damping: 0.965,
     },
     { // mode 3: subtle asymmetry
       n: 3,
@@ -32,6 +34,8 @@ function createModes() {
 }
 
 export class Droplet {
+  static _nextPalette = 0;
+
   constructor(scene, x, y, radius = DROPLET.baseRadius) {
     this.scene = scene;
     this.radius = radius;
@@ -42,6 +46,7 @@ export class Droplet {
     this._moveAngle = 0;
     this._prevVx = 0;
     this._prevVy = 0;
+    this.nudgedAt = 0; // timestamp of last player nudge
 
     this.body = scene.matter.add.circle(x, y, radius, {
       frictionAir: DROPLET.frictionAir,
@@ -52,7 +57,18 @@ export class Droplet {
     });
     this.body.droplet = this;
 
+    // -- grainy gradient sprite --
+    this._paletteIdx = Droplet._nextPalette++ % PALETTES.length;
+    this._textureKey = generateGrainyTexture(scene, this._paletteIdx);
+    this._baseScale = (radius * 2.6) / TEX_SIZE;
+
+    this.sprite = scene.add.image(x, y, this._textureKey);
+    this.sprite.setScale(this._baseScale);
+    this.sprite.setDepth(6);
+
+    // -- glow layer (wobbly outline drawn behind the gradient) --
     this.gfx = scene.add.graphics();
+    this.gfx.setDepth(5);
   }
 
   // ---- oscillation ---------------------------------------------------------
@@ -60,7 +76,6 @@ export class Droplet {
   _excite(impactAngle, strength) {
     for (const m of this._modes) {
       const coupling = Math.cos(m.n * impactAngle + m.phase);
-      // Gentle excitation — capped low so it never looks frantic
       m.vel += coupling * strength * 0.04;
     }
   }
@@ -71,7 +86,6 @@ export class Droplet {
       m.vel += accel * dt;
       m.vel *= m.damping;
       m.amp += m.vel * dt;
-      // Tight clamp: max ~10% radius deviation
       m.amp = Math.max(-0.10, Math.min(0.10, m.amp));
     }
   }
@@ -82,7 +96,6 @@ export class Droplet {
     const r = this.radius;
     const s = this._stretch;
 
-    // Soft teardrop: very subtle elongation along travel axis
     const cosA = Math.cos(localAngle);
     const sinA = Math.sin(localAngle);
     const elongation = 1 + s * 0.3 * cosA;
@@ -92,7 +105,6 @@ export class Droplet {
 
     let fr = r * elongation * pinch;
 
-    // Modal wobble (subtle)
     for (const m of this._modes) {
       fr += r * m.amp * Math.cos(m.n * localAngle + m.phase);
     }
@@ -102,7 +114,7 @@ export class Droplet {
 
   // ---- drawing -------------------------------------------------------------
 
-  _drawBlob(g, rOffset, color, alpha) {
+  _drawGlowBlob(g, rOffset, color, alpha) {
     g.fillStyle(color, alpha);
     g.beginPath();
     for (let i = 0; i <= SEGMENTS; i++) {
@@ -116,23 +128,31 @@ export class Droplet {
   }
 
   _drawDroplet() {
+    const bx = this.body.position.x;
+    const by = this.body.position.y;
+    const s = this._stretch;
+
+    // Approximate the dominant wobble mode (n=2 ellipse) as scale
+    const mode2 = this._modes[0];
+    const wobbleX = 1 + mode2.amp * 0.8;
+    const wobbleY = 1 - mode2.amp * 0.8;
+
+    // -- gradient sprite: position, rotate, stretch + wobble --
+    this.sprite.setPosition(bx, by);
+    this.sprite.setRotation(this._moveAngle);
+    this.sprite.setScale(
+      this._baseScale * (1 + s * 0.3) * wobbleX,
+      this._baseScale * (1 - s * 0.12) * wobbleY,
+    );
+
+    // -- wobbly glow behind the sprite (uses full _shapeRadius for detail) --
     const g = this.gfx;
     g.clear();
+    g.setPosition(bx, by);
     g.setRotation(this._moveAngle);
 
-    // soft glow
-    this._drawBlob(g, 4, DROPLET.glowColor, 0.08);
-
-    // main body
-    this._drawBlob(g, 0, DROPLET.color, 0.80);
-    this._drawBlob(g, -1, 0x55bbff, 0.12);
-
-    // specular highlights (fixed relative to drop, not world)
-    const hr = this.radius * 0.30;
-    g.fillStyle(0xffffff, 0.28);
-    g.fillEllipse(this.radius * 0.1, -this.radius * 0.15, hr * 1.2, hr * 0.6);
-    g.fillStyle(0xffffff, 0.12);
-    g.fillEllipse(-this.radius * 0.12, this.radius * 0.18, hr * 0.4, hr * 0.35);
+    this._drawGlowBlob(g, 6, DROPLET.glowColor, 0.15);
+    this._drawGlowBlob(g, 2, DROPLET.glowColor, 0.08);
   }
 
   // ---- update --------------------------------------------------------------
@@ -155,40 +175,67 @@ export class Droplet {
     this._prevVx = vx;
     this._prevVy = vy;
 
-    // Step oscillation — slow time scale
     this._stepModes(0.1);
 
-    // Teardrop stretch: very gentle, slow follow
     const stretchTarget = Math.min(speed * 0.05, 0.5);
     this._stretch += (stretchTarget - this._stretch) * 0.05;
 
-    // Direction tracking: very sluggish so the shape doesn't spin
     if (speed > 0.5) {
       const targetAngle = Math.atan2(vy, vx);
       let diff = targetAngle - this._moveAngle;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      this._moveAngle += diff * 0.04; // very slow turn
+      this._moveAngle += diff * 0.04;
     }
 
-    this.gfx.setPosition(this.body.position.x, this.body.position.y);
     this._drawDroplet();
   }
 
-  playMergePulse() {
-    // Gentle excitation on merge
+  /**
+   * Excite oscillation modes along the merge contact axis.
+   */
+  exciteMerge(contactAngle) {
+    const localAngle = contactAngle - this._moveAngle;
     for (const m of this._modes) {
-      m.vel += (Math.random() - 0.5) * 0.3;
+      const coupling = Math.cos(m.n * localAngle + m.phase);
+      const strength = m.n === 2 ? 0.08 : 0.03;
+      m.amp = coupling * strength;
     }
+
+    // Scale pulse: quick expand, slow contract — applied to both layers
+    const spriteBase = this._baseScale;
+
     this.scene.tweens.add({
       targets: this.gfx,
       scaleX: FX.mergePulseScale,
       scaleY: FX.mergePulseScale,
-      duration: FX.mergePulseDuration / 2,
-      yoyo: true,
-      ease: 'Sine.easeOut',
+      duration: 180,
+      ease: 'Quad.easeOut',
       onComplete: () => {
-        if (this.gfx) this.gfx.setScale(1);
+        this.scene.tweens.add({
+          targets: this.gfx,
+          scaleX: 1,
+          scaleY: 1,
+          duration: 700,
+          ease: 'Sine.easeInOut',
+        });
+      },
+    });
+
+    this.scene.tweens.add({
+      targets: this.sprite,
+      scaleX: spriteBase * FX.mergePulseScale,
+      scaleY: spriteBase * FX.mergePulseScale,
+      duration: 180,
+      ease: 'Quad.easeOut',
+      onComplete: () => {
+        this.scene.tweens.add({
+          targets: this.sprite,
+          scaleX: spriteBase,
+          scaleY: spriteBase,
+          duration: 700,
+          ease: 'Sine.easeInOut',
+        });
       },
     });
   }
@@ -197,5 +244,9 @@ export class Droplet {
     this.alive = false;
     this.scene.matter.world.remove(this.body);
     this.gfx.destroy();
+    this.sprite.destroy();
+    if (this.scene.textures.exists(this._textureKey)) {
+      this.scene.textures.remove(this._textureKey);
+    }
   }
 }

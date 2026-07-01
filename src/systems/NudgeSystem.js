@@ -43,6 +43,8 @@ export class NudgeSystem {
       const wobble = (Math.random() - 0.5) * 2 * NUDGE.wobbleAngle;
       const angle = baseAngle + wobble;
 
+      drop.nudgedAt = this.scene.time.now;
+
       this.scene.matter.applyForce(drop.body, {
         x: Math.cos(angle) * force,
         y: Math.sin(angle) * force,

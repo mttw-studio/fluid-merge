@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { GAME, FRAME } from '../config.js';
+import { generateFrameTexture } from '../utils/GrainyGradient.js';
 
 // ---------------------------------------------------------------------------
 // FrameSystem – thick border with weak spots (one real, rest fake)
@@ -11,9 +12,13 @@ import { GAME, FRAME } from '../config.js';
  */
 
 export class FrameSystem {
-  /** @param {Phaser.Scene} scene */
-  constructor(scene) {
+  /**
+   * @param {Phaser.Scene} scene
+   * @param {import('./VfxSystem.js').VfxSystem} [vfx]
+   */
+  constructor(scene, vfx) {
     this.scene = scene;
+    this.vfx = vfx || null;
     /** @type {WeakSpot[]} */
     this.weakSpots = [];
     this.gfx = scene.add.graphics();
@@ -100,21 +105,28 @@ export class FrameSystem {
   // ---- rendering ----------------------------------------------------------
 
   _draw() {
-    const g = this.gfx;
-    g.clear();
-
     const W = GAME.width;
     const H = GAME.height;
     const T = FRAME.thickness;
 
-    // Draw the thick frame
-    g.fillStyle(FRAME.color, 1);
-    g.fillRect(0, 0, W, T);           // top
-    g.fillRect(0, H - T, W, T);       // bottom
-    g.fillRect(0, 0, T, H);           // left
-    g.fillRect(W - T, 0, T, H);       // right
+    // Grainy gradient frame with transparent centre
+    const texKey = generateFrameTexture(this.scene, W, H, T, {
+      baseColor: 'rgba(8, 14, 28, 1)',
+      palette: [
+        { r: 15, g: 25, b: 55 },
+        { r: 10, g: 20, b: 45 },
+        { r: 20, g: 30, b: 60 },
+        { r: 12, g: 22, b: 50 },
+      ],
+    });
 
-    // Draw weak-spot zones (subtly different colour)
+    this.frameImage = this.scene.add.image(W / 2, H / 2, texKey);
+    this.frameImage.setDepth(0);
+
+    // Draw weak-spot zones (slightly lighter tint)
+    const g = this.gfx;
+    g.clear();
+    g.setDepth(1);
     for (const ws of this.weakSpots) {
       g.fillStyle(FRAME.weakSpotColor, 1);
       g.fillRect(ws.x - ws.w / 2, ws.y - ws.h / 2, ws.w, ws.h);
@@ -199,21 +211,18 @@ export class FrameSystem {
   }
 
   _animateBreak(body) {
-    // Find the matching weak spot
     const ws = this.weakSpots.find((w) => w.body === body);
     if (!ws) return;
 
-    // Flash the break zone white
-    const flash = this.scene.add.graphics();
-    flash.fillStyle(0xffffff, 1);
-    flash.fillRect(ws.x - ws.w / 2, ws.y - ws.h / 2, ws.w, ws.h);
-    flash.setDepth(20);
+    // Erase the weak-spot zone visually (cover with background colour)
+    const punchGfx = this.scene.add.graphics();
+    punchGfx.setDepth(2);
+    punchGfx.fillStyle(0x82878c, 1); // match light-grey background
+    punchGfx.fillRect(ws.x - ws.w / 2 - 2, ws.y - ws.h / 2 - 2, ws.w + 4, ws.h + 4);
 
-    this.scene.tweens.add({
-      targets: flash,
-      alpha: 0,
-      duration: 600,
-      onComplete: () => flash.destroy(),
-    });
+    // Play full VFX breakthrough if available
+    if (this.vfx) {
+      this.vfx.playBreakthrough(ws);
+    }
   }
 }

@@ -27,8 +27,8 @@ export const DROPLET = {
   baseRadius: 10,          // radius of a single starting droplet
   color: 0x33aaff,         // droplet fill colour
   glowColor: 0x66ccff,     // outer glow tint
-  frictionAir: 0.012,      // low air friction → long glide, hard to control
-  restitution: 0.8,        // strong bounce off walls
+  frictionAir: 0.0005,     // near-zero drag → droplets glide indefinitely
+  restitution: 0.98,       // near-perfect bounce off walls
   friction: 0.02,
   density: 0.002,
   mergeImpulseFactor: 0.5, // fraction of combined momentum kept after merge
